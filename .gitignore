@@ -1,0 +1,30 @@
+# ROS 2 build/install/log artifacts
+build/
+install/
+log/
+logs/
+
+# Python caches & coverage
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Simulation runtime logs & ArduPilot binaries
+results/run_logs/
+*.log
+*.BIN
+mav.tlog
+mav.tlog.raw
+mav*.parm
+eeprom.bin
+terrain/
+
+# IDE & OS files
+.vscode/
+.idea/
+*.swp
+.DS_Store

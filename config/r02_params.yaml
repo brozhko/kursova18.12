@@ -1,0 +1,42 @@
+r02_mission_node:
+  ros__parameters:
+    # Маршрут R02 (зміщення dx, dy відносно точки старту)
+    route_id: "R02"
+    waypoints_dx: [5.2, 7.8, 8.2, 5.8, 4.0]
+    waypoints_dy: [-0.1, 0.8, -0.4, -1.1, 0.2]
+    # Знак зміщення: x_target = x_0 - dx, y_target = y_0 - dy
+    offset_sign: -1.0
+    flight_altitude: 1.5
+
+    # Параметри 2D-карти та безпечний відступ від перешкод
+    grid_resolution: 0.2
+    map_width_m: 30.0
+    map_height_m: 30.0
+    safety_margin: 0.7
+
+    # Планувальник: Weighted A*, 8 сусідів, діагональна евристика, w = 1.5
+    planner_algorithm: "weighted_a_star"
+    planner_connectivity: 8
+    planner_heuristic: "diagonal"
+    heuristic_weight: 1.5
+
+    # Швидкість та точність проходження контрольних точок
+    max_speed: 0.6
+    waypoint_tolerance: 0.20
+
+    # Режим згладжування: none | one_iter | until_converged
+    smoothing_mode: "until_converged"
+
+    # Зупинка перед перешкодою, критична відстань та тайм-аути
+    lidar_stop_distance_m: 0.50
+    replan_hover_s: 0.5
+    critical_distance_m: 0.30
+    sensor_timeout_s: 20.0
+    takeoff_timeout_s: 90.0
+    segment_timeout_s: 180.0
+    no_path_timeout_s: 10.0
+    mission_timeout_s: 600.0
+    preflight_timeout_s: 60.0
+    max_service_failures: 20
+    preflight_only: false
+    results_dir: "results"
