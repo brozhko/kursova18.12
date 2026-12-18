@@ -4,19 +4,18 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PKG_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 WS_DIR="$(cd "$PKG_DIR/../.." && pwd)"
+SCENARIOS_FILE="$PKG_DIR/config/scenarios.conf"
+
+scenario_list() {
+  grep -vE '^\s*(#|$)' "$SCENARIOS_FILE" | awk -F'|' '{printf "  %-13s %s\n", $1, $8}'
+}
 
 usage() {
   cat <<EOF
 Використання: $(basename "$0") <SCENARIO> [--rviz] [--headless] [--auto-spawn]
 
-Сценарії:
-  T1            Перевірка запуску (FCU, топіки, сервіси і TF без польоту)
-  T2            Політ без перешкод (r02_empty.sdf)
-  T3            Політ зі статичними перешкодами (r02_static.sdf)
-  T4            Політ із динамічною перешкодою (додається під час руху)
-  T5_none       Згладжування вимкнене (r02_static.sdf)
-  T5_one_iter   Одна ітерація згладжування (r02_static.sdf)
-  T5_converged  Згладжування до збіжності (r02_static.sdf)
+Сценарії (з config/scenarios.conf):
+$(scenario_list)
 
 Опції:
   --rviz        Відкрити RViz2 з картою, LiDAR і траєкторією
@@ -28,6 +27,11 @@ EOF
 if [[ $# -lt 1 ]]; then
   usage
   exit 1
+fi
+
+if [[ "$1" == "-h" || "$1" == "--help" ]]; then
+  usage
+  exit 0
 fi
 
 SCENARIO_KEY="$1"
@@ -48,62 +52,13 @@ while [[ $# -gt 0 ]]; do
   shift
 done
 
-WORLD_FILE="r02_empty.sdf"
-WORLD_NAME="r02_empty"
-SCENARIO_NAME="$SCENARIO_KEY"
-SMOOTHING="until_converged"
-PREFLIGHT_ONLY="false"
-
-case "$SCENARIO_KEY" in
-  T1)
-    WORLD_FILE="r02_empty.sdf"
-    WORLD_NAME="r02_empty"
-    SCENARIO_NAME="T1_preflight"
-    SMOOTHING="until_converged"
-    PREFLIGHT_ONLY="true"
-    ;;
-  T2)
-    WORLD_FILE="r02_empty.sdf"
-    WORLD_NAME="r02_empty"
-    SCENARIO_NAME="T2_empty"
-    SMOOTHING="until_converged"
-    ;;
-  T3)
-    WORLD_FILE="r02_static.sdf"
-    WORLD_NAME="r02_static"
-    SCENARIO_NAME="T3_static"
-    SMOOTHING="until_converged"
-    ;;
-  T4)
-    WORLD_FILE="r02_empty.sdf"
-    WORLD_NAME="r02_empty"
-    SCENARIO_NAME="T4_dynamic"
-    SMOOTHING="until_converged"
-    ;;
-  T5_none)
-    WORLD_FILE="r02_static.sdf"
-    WORLD_NAME="r02_static"
-    SCENARIO_NAME="T5_none"
-    SMOOTHING="none"
-    ;;
-  T5_one_iter)
-    WORLD_FILE="r02_static.sdf"
-    WORLD_NAME="r02_static"
-    SCENARIO_NAME="T5_one_iter"
-    SMOOTHING="one_iter"
-    ;;
-  T5_converged)
-    WORLD_FILE="r02_static.sdf"
-    WORLD_NAME="r02_static"
-    SCENARIO_NAME="T5_converged"
-    SMOOTHING="until_converged"
-    ;;
-  *)
-    echo "Невідомий сценарій: $SCENARIO_KEY"
-    usage
-    exit 1
-    ;;
-esac
+SCENARIO_LINE="$(grep -E "^${SCENARIO_KEY}\|" "$SCENARIOS_FILE" || true)"
+if [[ -z "$SCENARIO_LINE" ]]; then
+  echo "Невідомий сценарій: $SCENARIO_KEY"
+  usage
+  exit 1
+fi
+IFS='|' read -r _ WORLD_FILE WORLD_NAME SCENARIO_NAME SMOOTHING PREFLIGHT_ONLY DYNAMIC_OBSTACLE _ <<< "$SCENARIO_LINE"
 
 # Налаштування середовища без жорстких абсолютних шляхів
 set +u
@@ -169,7 +124,7 @@ if [[ $USE_RVIZ -eq 1 ]]; then
   echo "      Відкрив RViz2"
 fi
 
-if [[ "$SCENARIO_KEY" == "T4" ]]; then
+if [[ "$DYNAMIC_OBSTACLE" == "yes" ]]; then
   echo ""
   echo "Після зльоту в другому терміналі можна додати перешкоду командою:"
   echo "  ros2 run uav_obstacle_avoidance spawn_dynamic_obstacle $WORLD_NAME -6.5 -0.35"

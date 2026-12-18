@@ -19,6 +19,8 @@ r02_mission_node:
     planner_connectivity: 8
     planner_heuristic: "diagonal"
     heuristic_weight: 1.5
+    # Додаткова вартість руху через невідомі клітини карти (0.0 = вимкнено, 0.5 = +50%)
+    unknown_cell_penalty: 0.0
 
     # Швидкість та точність проходження контрольних точок
     max_speed: 0.6
@@ -28,6 +30,8 @@ r02_mission_node:
     smoothing_mode: "until_converged"
 
     # Зупинка перед перешкодою, критична відстань та тайм-аути
+    # Спосіб реагування на перешкоду: stop_and_replan | map_only
+    obstacle_response: "stop_and_replan"
     lidar_stop_distance_m: 0.50
     replan_hover_s: 0.5
     critical_distance_m: 0.30

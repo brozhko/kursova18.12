@@ -11,12 +11,14 @@ from rclpy.qos import HistoryPolicy, QoSProfile, ReliabilityPolicy
 from sensor_msgs.msg import LaserScan
 from tf2_ros import StaticTransformBroadcaster, TransformBroadcaster
 from uav_obstacle_avoidance.metrics_logger import MetricsLogger
+from uav_obstacle_avoidance.obstacle_response import create_obstacle_response
 from uav_obstacle_avoidance.occupancy_map import OccupancyMapProcessor
 from uav_obstacle_avoidance.path_follower import VelocityPathFollower
 from uav_obstacle_avoidance.path_smoother import PathSmoother
 from uav_obstacle_avoidance.planners import create_planner
 from uav_obstacle_avoidance.safety_monitor import SafetyMonitor
-from visualization_msgs.msg import Marker, MarkerArray
+from uav_obstacle_avoidance.visualization import build_path_msg, build_waypoint_markers
+from visualization_msgs.msg import MarkerArray
 
 
 class R02MissionNode(Node):
@@ -35,6 +37,8 @@ class R02MissionNode(Node):
         self.declare_parameter('planner_connectivity', 8)
         self.declare_parameter('planner_heuristic', 'diagonal')
         self.declare_parameter('heuristic_weight', 1.5)
+        self.declare_parameter('unknown_cell_penalty', 0.0)
+        self.declare_parameter('obstacle_response', 'stop_and_replan')
         self.declare_parameter('max_speed', 0.6)
         self.declare_parameter('waypoint_tolerance', 0.20)
         self.declare_parameter('smoothing_mode', 'until_converged')
@@ -73,6 +77,12 @@ class R02MissionNode(Node):
             heuristic_weight=float(self.get_parameter('heuristic_weight').value),
             connectivity=int(self.get_parameter('planner_connectivity').value),
             heuristic=str(self.get_parameter('planner_heuristic').value),
+            unknown_cell_penalty=float(self.get_parameter('unknown_cell_penalty').value),
+        )
+        self.response = create_obstacle_response(
+            str(self.get_parameter('obstacle_response').value),
+            hover_s=self.replan_hover_s,
+            lidar_stop_distance_m=self.lidar_stop_dist,
         )
         self.smoother = PathSmoother(self.smooth_mode)
         self.follower = VelocityPathFollower(
@@ -228,22 +238,13 @@ class R02MissionNode(Node):
         self.last_scan_t = time.time()
         self.last_scan_msg = msg
         self.scan_count += 1
-        do_raycast = (self.scan_count % 5 == 0)
-        angle = msg.angle_min
-        local_min = float('inf')
         in_flight = self.fsm_state in ('TAKEOFF', 'FOLLOWING', 'BLOCKED_REPLAN')
-        for r in msg.ranges:
-            if msg.range_min < r < msg.range_max and math.isfinite(r):
-                if r < local_min:
-                    local_min = r
-                if in_flight and r < self.metrics.min_obstacle_dist_m:
-                    self.metrics.min_obstacle_dist_m = r
-                wx = self.x + r * math.cos(self.yaw + angle)
-                wy = self.y + r * math.sin(self.yaw + angle)
-                if do_raycast:
-                    self.grid_map.mark_free_ray(self.x, self.y, wx, wy)
-                self.grid_map.add_obstacle_point(wx, wy)
-            angle += msg.angle_increment
+        local_min = self.grid_map.integrate_scan(
+            self.x, self.y, self.yaw, msg.ranges, msg.angle_min, msg.angle_increment,
+            msg.range_min, msg.range_max, mark_free=(self.scan_count % 5 == 0),
+        )
+        if in_flight and local_min < self.metrics.min_obstacle_dist_m:
+            self.metrics.min_obstacle_dist_m = local_min
         self.last_min_scan = local_min
 
     def publish_map(self):
@@ -252,56 +253,12 @@ class R02MissionNode(Node):
             self.publish_waypoint_markers()
 
     def publish_waypoint_markers(self):
-        arr = MarkerArray()
-        stamp = self.get_clock().now().to_msg()
-        for idx, (wx, wy) in enumerate(self.targets):
-            sphere = Marker()
-            sphere.header.stamp = stamp
-            sphere.header.frame_id = 'map'
-            sphere.ns = 'waypoints'
-            sphere.id = idx
-            sphere.type = Marker.SPHERE
-            sphere.action = Marker.ADD
-            sphere.pose.position.x = wx
-            sphere.pose.position.y = wy
-            sphere.pose.position.z = self.alt
-            sphere.pose.orientation.w = 1.0
-            sphere.scale.x = sphere.scale.y = sphere.scale.z = 0.30
-            sphere.color.a = 0.9
-            if idx < self.target_idx:
-                sphere.color.r, sphere.color.g, sphere.color.b = 0.1, 0.9, 0.2
-            elif idx == self.target_idx:
-                sphere.color.r, sphere.color.g, sphere.color.b = 1.0, 0.85, 0.0
-            else:
-                sphere.color.r, sphere.color.g, sphere.color.b = 0.2, 0.6, 1.0
-            arr.markers.append(sphere)
-
-            label = Marker()
-            label.header = sphere.header
-            label.ns = 'waypoint_labels'
-            label.id = 100 + idx
-            label.type = Marker.TEXT_VIEW_FACING
-            label.action = Marker.ADD
-            label.pose.position.x = wx
-            label.pose.position.y = wy
-            label.pose.position.z = self.alt + 0.45
-            label.pose.orientation.w = 1.0
-            label.scale.z = 0.35
-            label.color.r = label.color.g = label.color.b = label.color.a = 1.0
-            label.text = f'P{idx + 1}'
-            arr.markers.append(label)
-        self.waypoints_pub.publish(arr)
+        self.waypoints_pub.publish(build_waypoint_markers(
+            self.targets, self.target_idx, self.alt, self.get_clock().now().to_msg()
+        ))
 
     def publish_path(self, pts):
-        msg = Path()
-        msg.header.stamp = self.get_clock().now().to_msg()
-        msg.header.frame_id = 'map'
-        for px, py in pts:
-            ps = PoseStamped()
-            ps.header = msg.header
-            ps.pose.position.x, ps.pose.position.y, ps.pose.position.z = px, py, self.alt
-            msg.poses.append(ps)
-        self.path_pub.publish(msg)
+        self.path_pub.publish(build_path_msg(pts, self.alt, self.get_clock().now().to_msg()))
 
     def send_vel(self, vx: float, vy: float, vz: float):
         msg = TwistStamped()
@@ -312,6 +269,7 @@ class R02MissionNode(Node):
 
     def plan_to_current_target(self, is_replan: bool) -> bool:
         goal = self.targets[self.target_idx]
+        plan_started = time.perf_counter()
         res = self.planner.plan(self.grid_map, (self.x, self.y), goal)
         self.path_found = res.success
         if not res.success:
@@ -320,8 +278,11 @@ class R02MissionNode(Node):
         sm = self.smoother.smooth(self.grid_map, res.waypoints)
         self.follower.set_path(sm.waypoints)
         self.publish_path(sm.waypoints)
+        # Час планування за методичкою: від отримання карти й цілі до публікації шляху
+        # (пошук + згладжування + публікація).
+        planning_time_ms = (time.perf_counter() - plan_started) * 1000.0
         self.metrics.record_plan(
-            sm.length_m, res.planning_time_ms, res.expanded_cells,
+            sm.length_m, planning_time_ms, res.expanded_cells,
             res.cardinal_steps, res.diagonal_steps, sm.turn_count, sm.iterations,
             is_replan=is_replan, target_idx=self.target_idx,
             leg_progress_m=self.leg_progress_m,
@@ -329,7 +290,7 @@ class R02MissionNode(Node):
         self.get_logger().info(
             f'[{"Перебудова" if is_replan else "План"} P{self.target_idx + 1}] '
             f'довжина={sm.length_m:.2f}м, клітин={res.expanded_cells}, '
-            f'час={res.planning_time_ms:.2f}мс, ітерацій={sm.iterations}, '
+            f'час={planning_time_ms:.2f}мс, ітерацій={sm.iterations}, '
             f'поворотів={sm.turn_count}'
         )
         return True
@@ -343,6 +304,12 @@ class R02MissionNode(Node):
             self.scenario, self.smooth_mode, elapsed, self.mission_success
         )
         self.get_logger().info(f'Підсумок місії ({self.mission_end_reason}):\n{summary}')
+
+    def _enter_replan_wait(self, now: float, message: str):
+        self.send_vel(0.0, 0.0, 0.0)
+        self.get_logger().warn(message)
+        self.replan_wait_until = now + self.response.hover_s
+        self.fsm_state = 'BLOCKED_REPLAN'
 
     def begin_landing(self, success: bool, reason: str):
         self.send_vel(0.0, 0.0, 0.0)
@@ -457,32 +424,28 @@ class R02MissionNode(Node):
                     self.fsm_state = 'BLOCKED_REPLAN'
 
         elif self.fsm_state == 'FOLLOWING':
-            if self.follower.is_path_blocked(self.grid_map, (self.x, self.y)):
-                self.send_vel(0.0, 0.0, 0.0)
-                self.get_logger().warn(
-                    'На шляху зʼявилась перешкода — зупиняюсь і перебудовую маршрут...'
+            if self.response.map_blocked(self.follower, self.grid_map, (self.x, self.y)):
+                self._enter_replan_wait(
+                    now, 'На шляху зʼявилась перешкода — зупиняюсь і перебудовую маршрут...'
                 )
-                self.replan_wait_until = now + self.replan_hover_s
-                self.fsm_state = 'BLOCKED_REPLAN'
                 return
 
             vx, vy, vz, arrived = self.follower.compute_velocity(self.x, self.y, self.z, self.alt)
             if (not arrived and self.last_scan_msg is not None and
-                    self.follower.is_lidar_blocked_ahead(
+                    self.response.lidar_blocked(
+                        self.follower,
                         self.last_scan_msg.ranges,
                         self.last_scan_msg.angle_min,
                         self.last_scan_msg.angle_increment,
                         self.last_scan_msg.range_min,
                         self.last_scan_msg.range_max,
-                        self.yaw, vx, vy, self.lidar_stop_dist,
+                        self.yaw, vx, vy,
                     )):
-                self.send_vel(0.0, 0.0, 0.0)
-                self.get_logger().warn(
+                self._enter_replan_wait(
+                    now,
                     f'LiDAR зафіксував перешкоду спереду (< {self.lidar_stop_dist:.2f} м), '
-                    'зупиняюсь і перебудовую маршрут...'
+                    'зупиняюсь і перебудовую маршрут...',
                 )
-                self.replan_wait_until = now + self.replan_hover_s
-                self.fsm_state = 'BLOCKED_REPLAN'
                 return
 
             self.send_vel(vx, vy, vz)
@@ -538,7 +501,9 @@ def main(args=None):
             node.mission_end_reason = 'Перервано користувачем'
             node._save_summary_once()
     finally:
-        if rclpy.ok():
+        # Після посадки або помилки (node.done) команди більше не надсилаються;
+        # нульова швидкість — лише при перериванні в польоті.
+        if rclpy.ok() and not node.done:
             node.send_vel(0.0, 0.0, 0.0)
         node.destroy_node()
         if rclpy.ok():

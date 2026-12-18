@@ -26,7 +26,8 @@ class GridSearchPlanner(BasePlanner):
     VALID_HEURISTICS = ('manhattan', 'diagonal', 'euclidean', 'none')
 
     def __init__(
-        self, heuristic_weight: float = 1.5, connectivity: int = 8, heuristic: str = 'diagonal'
+        self, heuristic_weight: float = 1.5, connectivity: int = 8, heuristic: str = 'diagonal',
+        unknown_cell_penalty: float = 0.0,
     ):
         if connectivity not in (4, 8):
             raise ValueError(f'Непідтримувана звʼязність сітки: {connectivity}')
@@ -34,6 +35,9 @@ class GridSearchPlanner(BasePlanner):
             raise ValueError(f'Невідома евристика: {heuristic}')
         if heuristic_weight < 0.0:
             raise ValueError('Вага евристики не може бути відʼємною')
+        if unknown_cell_penalty < 0.0:
+            raise ValueError('Штраф за невідомі клітини не може бути відʼємним')
+        self.unknown_penalty = float(unknown_cell_penalty)
         self.weight = float(heuristic_weight)
         self.connectivity = int(connectivity)
         self.heuristic_type = heuristic
@@ -130,6 +134,8 @@ class GridSearchPlanner(BasePlanner):
                     if (grid_map.is_occupied((cur[0] + dx, cur[1]))
                             or grid_map.is_occupied((cur[0], cur[1] + dy))):
                         continue
+                if self.unknown_penalty > 0.0 and not grid_map.is_known(nxt):
+                    step_cost *= 1.0 + self.unknown_penalty
                 ng = g + step_cost
                 if ng < g_score.get(nxt, float('inf')):
                     came_from[nxt] = cur
@@ -144,21 +150,32 @@ class WeightedAStarPlanner(GridSearchPlanner):
     """Weighted A* на 8-зв'язній сітці з октильною евристикою."""
 
     def __init__(
-        self, heuristic_weight: float = 1.5, connectivity: int = 8, heuristic: str = 'diagonal'
+        self, heuristic_weight: float = 1.5, connectivity: int = 8, heuristic: str = 'diagonal',
+        unknown_cell_penalty: float = 0.0,
     ):
         super().__init__(
-            heuristic_weight=heuristic_weight, connectivity=connectivity, heuristic=heuristic
+            heuristic_weight=heuristic_weight, connectivity=connectivity, heuristic=heuristic,
+            unknown_cell_penalty=unknown_cell_penalty,
         )
 
 
 class AStarPlanner(GridSearchPlanner):
-    def __init__(self, connectivity: int = 8, heuristic: str = 'diagonal'):
-        super().__init__(heuristic_weight=1.0, connectivity=connectivity, heuristic=heuristic)
+    def __init__(
+        self, connectivity: int = 8, heuristic: str = 'diagonal',
+        unknown_cell_penalty: float = 0.0,
+    ):
+        super().__init__(
+            heuristic_weight=1.0, connectivity=connectivity, heuristic=heuristic,
+            unknown_cell_penalty=unknown_cell_penalty,
+        )
 
 
 class DijkstraPlanner(GridSearchPlanner):
-    def __init__(self, connectivity: int = 8):
-        super().__init__(heuristic_weight=0.0, connectivity=connectivity, heuristic='none')
+    def __init__(self, connectivity: int = 8, unknown_cell_penalty: float = 0.0):
+        super().__init__(
+            heuristic_weight=0.0, connectivity=connectivity, heuristic='none',
+            unknown_cell_penalty=unknown_cell_penalty,
+        )
 
 
 def create_planner(
@@ -166,14 +183,21 @@ def create_planner(
     heuristic_weight: float = 1.5,
     connectivity: int = 8,
     heuristic: str = 'diagonal',
+    unknown_cell_penalty: float = 0.0,
 ) -> BasePlanner:
     algo = algorithm.strip().lower()
     if algo in ('weighted_a_star', 'c'):
         return WeightedAStarPlanner(
-            heuristic_weight=heuristic_weight, connectivity=connectivity, heuristic=heuristic
+            heuristic_weight=heuristic_weight, connectivity=connectivity, heuristic=heuristic,
+            unknown_cell_penalty=unknown_cell_penalty,
         )
     if algo in ('a_star', 'a', 'b'):
-        return AStarPlanner(connectivity=connectivity, heuristic=heuristic)
+        return AStarPlanner(
+            connectivity=connectivity, heuristic=heuristic,
+            unknown_cell_penalty=unknown_cell_penalty,
+        )
     if algo in ('dijkstra', 'd'):
-        return DijkstraPlanner(connectivity=connectivity)
+        return DijkstraPlanner(
+            connectivity=connectivity, unknown_cell_penalty=unknown_cell_penalty
+        )
     raise ValueError(f'Невідомий алгоритм планування: {algorithm}')

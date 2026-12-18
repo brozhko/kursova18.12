@@ -14,7 +14,7 @@
 | Допуск досягнення точки | `0.20` м |
 | Досліджуваний параметр | Згладжування маршруту (`none`, `one_iter`, `until_converged`) |
 
-Усі налаштування винесені в [config/r02_params.yaml](config/r02_params.yaml), щоб їх можна було змінювати без правок у Python-коді.
+Усі налаштування винесені в [config/r02_params.yaml](config/r02_params.yaml), щоб їх можна було змінювати без правок у Python-коді. Серед них `unknown_cell_penalty` (додаткова вартість руху через невідомі клітини карти, `0.0` — вимкнено) і `obstacle_response` (спосіб реагування на перешкоду).
 
 ## Що потрібно для запуску
 
@@ -31,9 +31,11 @@
 - `uav_obstacle_avoidance/path_follower.py` — керування швидкістю зі сповільненням біля точки, перевірка перекриття шляху на карті та перевірка перешкод спереду за LiDAR.
 - `uav_obstacle_avoidance/safety_monitor.py` — перевірки безпеки: тайм-аути сенсорів/зльоту/ділянки/місії, втрата TF, відмови сервісів, роззброєння та критичне зближення.
 - `uav_obstacle_avoidance/metrics_logger.py` — запис метрик польоту в `results/r02_metrics.csv` і текстовий журнал `results/r02_results.txt`.
+- `uav_obstacle_avoidance/obstacle_response.py` — взаємозамінні способи реагування на перешкоду (`stop_and_replan`, `map_only`), вибираються параметром `obstacle_response`.
+- `uav_obstacle_avoidance/visualization.py` — побудова `Path` і маркерів точок `P1–P5` для RViz2.
 - `uav_obstacle_avoidance/mission_node.py` — головний вузол місії ROS 2 (автомат станів, TF `map -> base_link -> lidar_link`, публікація карти й траєкторії).
 - `uav_obstacle_avoidance/spawn_dynamic_obstacle.py` — утиліта для спавну нової перешкоди в Gazebo прямо під час польоту.
-- `scripts/run_scenario.sh`, `scripts/stop_sim.sh` — запуск і зупинка сценаріїв `T1–T5`.
+- `scripts/run_scenario.sh`, `scripts/stop_sim.sh` — запуск і зупинка сценаріїв `T1–T5`. Список сценаріїв (світ, згладжування, динамічна перешкода) лежить у `config/scenarios.conf`: новий сценарій — це новий рядок, код скрипта не змінюється.
 - `scripts/plot_results.py` — побудова графіка порівняння режимів згладжування з CSV.
 - `rviz/r02_navigation.rviz` — пресет для RViz2 (карта, LiDAR, запланований/фактичний шлях, точки `P1–P5`, TF).
 - `test/` — модульні тести та перевірки стилю (`flake8`, `pep257`).
@@ -69,10 +71,10 @@ cd ~/ros2_ws
 # T3 — політ зі статичними перешкодами (світ r02_static.sdf)
 ./src/uav_obstacle_avoidance/scripts/run_scenario.sh T3
 
-# T4 — динамічна перешкода під час польоту
-./src/uav_obstacle_avoidance/scripts/run_scenario.sh T4
+# T4 — динамічна перешкода під час польоту (або T4_combo — статичні + динамічна разом)
+./src/uav_obstacle_avoidance/scripts/run_scenario.sh T4_combo
 # Після зльоту в другому терміналі додати перешкоду на шляху:
-#   ros2 run uav_obstacle_avoidance spawn_dynamic_obstacle r02_empty -6.5 -0.35
+#   ros2 run uav_obstacle_avoidance spawn_dynamic_obstacle r02_static -6.5 -0.35
 
 # T5 — серія з трьох прогонів із різним згладжуванням на однаковому світі
 ./src/uav_obstacle_avoidance/scripts/run_scenario.sh T5_none

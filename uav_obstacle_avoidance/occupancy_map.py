@@ -39,6 +39,28 @@ class OccupancyMapProcessor:
     def is_occupied(self, cell: Tuple[int, int]) -> bool:
         return (not self.in_bounds(cell)) or (cell in self.inflated_occupied)
 
+    def is_known(self, cell: Tuple[int, int]) -> bool:
+        return cell in self.known_cells
+
+    def integrate_scan(
+        self, x: float, y: float, yaw: float, ranges, angle_min: float,
+        angle_increment: float, range_min: float, range_max: float,
+        mark_free: bool = False,
+    ) -> float:
+        """Занести скан LiDAR у карту; повернути найменшу коректну відстань (inf, якщо немає)."""
+        angle = angle_min
+        local_min = float('inf')
+        for r in ranges:
+            if range_min < r < range_max and math.isfinite(r):
+                local_min = min(local_min, r)
+                wx = x + r * math.cos(yaw + angle)
+                wy = y + r * math.sin(yaw + angle)
+                if mark_free:
+                    self.mark_free_ray(x, y, wx, wy)
+                self.add_obstacle_point(wx, wy)
+            angle += angle_increment
+        return local_min
+
     def add_obstacle_point(self, wx: float, wy: float):
         center = self.world_to_grid(wx, wy)
         if not self.in_bounds(center) or center in self.raw_occupied:
